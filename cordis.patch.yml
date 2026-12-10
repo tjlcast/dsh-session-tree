@@ -1,0 +1,4 @@
+﻿- insert:
+    - id: session-tree
+      name: dsh-session-tree
+      required: true
