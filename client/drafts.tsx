@@ -1,3 +1,4 @@
+import { useArchiveMotion } from "./archive-motion";
 import { ForkAction } from "./fork-action";
 import type { PluginAgentPanelProps } from "./host";
 import { IconAction } from "./copy-action";
@@ -37,6 +38,7 @@ export function Drafts({
   colors: PluginAgentPanelProps["theme"]["colors"];
   onForked?: (id: string) => void;
 }) {
+  const motion = useArchiveMotion(c);
   const fork = useRpc(forkMessage),
     list = useRpc(listDrafts),
     create = useRpc(createDraft),
@@ -249,21 +251,26 @@ export function Drafts({
     agentStatus === "initializing" ||
     current?.delivery === "sending" ||
     current?.delivery === "uncertain";
+  const archivedCard = (d: Draft) => ({
+    id: d.id,
+    label: d.text.split("\n").find((line) => line.trim()) || "空白草稿",
+  });
   async function dispatch(archive: boolean) {
     await run(async () => {
       if (!current) return;
       const config = await persistSettings();
       const d = await persist(current);
       try {
-        update(
-          await send({
-            ...scope,
-            id: d.id,
-            revision: d.revision,
-            archive,
-            affixRevision: config.revision,
-          }),
-        );
+        const result = await send({
+          ...scope,
+          id: d.id,
+          revision: d.revision,
+          archive,
+          affixRevision: config.revision,
+        });
+        if (result.archivedAt && !d.archivedAt)
+          await motion.archive([archivedCard(d)], () => update(result));
+        else update(result);
       } catch (e) {
         await query.refetch();
         throw e;
@@ -293,6 +300,7 @@ export function Drafts({
     if (busy) return;
     setConfirmArchiveAll(false);
     setConfirmClear(false);
+
     if (dirty.length || settingsDirty) {
       setConfirmClose(true);
       return;
@@ -368,6 +376,7 @@ export function Drafts({
         badge={activeCount}
         colors={c}
         onPress={() => {
+          motion.clearFeedback();
           setOpen(true);
           setNotice("");
         }}
@@ -381,592 +390,682 @@ export function Drafts({
           else close();
         }}
       >
-        <Modal.Content contentContainerStyle={{ padding: 16, gap: 12 }}>
-          <Text
-            style={{ color: c.foregroundMuted, fontSize: 12 }}
-            numberOfLines={1}
-          >
-            {title} · {drafts.length} 条草稿
-          </Text>
+        <Modal.Content contentContainerStyle={{ padding: 16 }}>
           <View
-            style={{
-              flexDirection: "row",
-              justifyContent: "space-between",
-              alignItems: "center",
-            }}
+            ref={motion.stageRef}
+            collapsable={false}
+            style={{ gap: 12, position: "relative" }}
           >
-            <Text style={{ color: c.foreground, fontWeight: "600" }}>
-              先记下想法，稍后再继续
-            </Text>
-            {button(
-              "＋ 新建草稿",
-              () =>
-                void run(async () => {
-                  const d = await create(scope);
-                  update(d);
-                  setArchived(false);
-                  setSelected(d.id);
-                }),
-              query.isLoading || !!query.error,
-            )}
-          </View>
-          <View
-            style={{
-              borderWidth: 1,
-              borderColor: c.border,
-              borderRadius: 8,
-              padding: 10,
-              gap: 8,
-            }}
-          >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ expanded: affixesOpen }}
-              onPress={() => setAffixesOpen((value) => !value)}
+            <Text
+              style={{ color: c.foregroundMuted, fontSize: 12 }}
+              numberOfLines={1}
             >
-              <Text
-                style={{ color: c.foreground, fontSize: 12, fontWeight: "600" }}
-              >
-                {affixesOpen ? "▾" : "▸"} 会话共用前缀与后缀{" "}
-                {prefix || suffix ? "· 已设置" : "· 可选"}
-              </Text>
-            </Pressable>
-            {affixesOpen ? (
-              <>
-                <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>
-                  对当前会话的所有草稿生效；每条草稿可单独关闭。发送时按前缀、正文、后缀排列，段落之间空一行。
-                </Text>
-                <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
-                  前缀
-                </Text>
-                <TextInput
-                  accessibilityLabel="草稿自定义前缀"
-                  multiline
-                  scrollEnabled
-                  editable={!busy && !confirmArchiveAll}
-                  textAlignVertical="top"
-                  value={prefix}
-                  onChangeText={(value) => editSettings({ prefix: value })}
-                  placeholder="在正文前添加的内容，可留空"
-                  placeholderTextColor={c.foregroundMuted}
-                  style={{
-                    color: c.foreground,
-                    borderWidth: 1,
-                    borderColor: c.border,
-                    borderRadius: 6,
-                    padding: 8,
-                    minHeight: 60,
-                    maxHeight: 130,
-                    fontSize: 13,
-                    lineHeight: 20,
-                  }}
-                />
-                <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
-                  后缀
-                </Text>
-                <TextInput
-                  accessibilityLabel="草稿自定义后缀"
-                  multiline
-                  scrollEnabled
-                  editable={!busy && !confirmArchiveAll}
-                  textAlignVertical="top"
-                  value={suffix}
-                  onChangeText={(value) => editSettings({ suffix: value })}
-                  placeholder="在正文后添加的内容，可留空"
-                  placeholderTextColor={c.foregroundMuted}
-                  style={{
-                    color: c.foreground,
-                    borderWidth: 1,
-                    borderColor: c.border,
-                    borderRadius: 6,
-                    padding: 8,
-                    minHeight: 60,
-                    maxHeight: 130,
-                    fontSize: 13,
-                    lineHeight: 20,
-                  }}
-                />
-                {button(
-                  "保存会话前后缀",
-                  () =>
-                    void run(async () => {
-                      await persistSettings();
-                    }),
-                  !settingsDirty,
-                )}
-              </>
-            ) : null}
-          </View>
-          <View style={{ flexDirection: "row", gap: 8 }}>
-            {button(
-              `草稿箱 (${activeCount})`,
-              () => {
-                setArchived(false);
-                setSelected("");
-                setConfirmArchiveAll(false);
-                setConfirmClear(false);
-              },
-              !archived,
-            )}
-            {button(
-              `已归档 (${archiveCount})`,
-              () => {
-                setArchived(true);
-                setSelected("");
-                setConfirmArchiveAll(false);
-                setConfirmClear(false);
-              },
-              archived,
-            )}
-          </View>
-          {query.isLoading ? (
-            <Text style={{ color: c.foregroundMuted }}>正在读取草稿…</Text>
-          ) : query.error ? (
-            <Text style={{ color: c.statusDanger }}>
-              读取草稿失败，请重新打开重试。
+              {title} · {drafts.length} 条草稿
             </Text>
-          ) : !drafts.length ? (
-            <View style={{ paddingVertical: 35, alignItems: "center", gap: 9 }}>
-              <Icon name="NotebookPen" size={30} color={c.foregroundMuted} />
-              <Text style={{ color: c.foregroundMuted }}>
-                {archived
-                  ? "暂无已归档草稿。"
-                  : "还没有草稿。把临时想法记在这里。"}
+            <View
+              style={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
+            >
+              <Text style={{ color: c.foreground, fontWeight: "600" }}>
+                先记下想法，稍后再继续
               </Text>
+              {button(
+                "＋ 新建草稿",
+                () =>
+                  void run(async () => {
+                    const d = await create(scope);
+                    update(d);
+                    setArchived(false);
+                    setSelected(d.id);
+                  }),
+                query.isLoading || !!query.error,
+              )}
             </View>
-          ) : (
-            <>
-              <ScrollView
-                horizontal
-                style={{ maxHeight: 94 }}
-                contentContainerStyle={{ gap: 8, paddingBottom: 4 }}
-                keyboardShouldPersistTaps="handled"
+            <View
+              style={{
+                borderWidth: 1,
+                borderColor: c.border,
+                borderRadius: 8,
+                padding: 10,
+                gap: 8,
+              }}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: affixesOpen }}
+                onPress={() => setAffixesOpen((value) => !value)}
               >
-                {drafts.map((d, i) => (
-                  <Pressable
-                    key={d.id}
-                    accessibilityRole="button"
-                    accessibilityLabel={`打开草稿 ${i + 1}`}
-                    onPress={() => {
-                      setSelected(d.id);
-                      setConfirmClose(false);
-                    }}
+                <Text
+                  style={{
+                    color: c.foreground,
+                    fontSize: 12,
+                    fontWeight: "600",
+                  }}
+                >
+                  {affixesOpen ? "▾" : "▸"} 会话共用前缀与后缀{" "}
+                  {prefix || suffix ? "· 已设置" : "· 可选"}
+                </Text>
+              </Pressable>
+              {affixesOpen ? (
+                <>
+                  <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>
+                    对当前会话的所有草稿生效；每条草稿可单独关闭。发送时按前缀、正文、后缀排列，段落之间空一行。
+                  </Text>
+                  <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
+                    前缀
+                  </Text>
+                  <TextInput
+                    accessibilityLabel="草稿自定义前缀"
+                    multiline
+                    scrollEnabled
+                    editable={!busy && !confirmArchiveAll && !confirmClear}
+                    textAlignVertical="top"
+                    value={prefix}
+                    onChangeText={(value) => editSettings({ prefix: value })}
+                    placeholder="在正文前添加的内容，可留空"
+                    placeholderTextColor={c.foregroundMuted}
                     style={{
-                      width: 172,
+                      color: c.foreground,
+                      borderWidth: 1,
+                      borderColor: c.border,
+                      borderRadius: 6,
+                      padding: 8,
+                      minHeight: 60,
+                      maxHeight: 130,
+                      fontSize: 13,
+                      lineHeight: 20,
+                    }}
+                  />
+                  <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
+                    后缀
+                  </Text>
+                  <TextInput
+                    accessibilityLabel="草稿自定义后缀"
+                    multiline
+                    scrollEnabled
+                    editable={!busy && !confirmArchiveAll && !confirmClear}
+                    textAlignVertical="top"
+                    value={suffix}
+                    onChangeText={(value) => editSettings({ suffix: value })}
+                    placeholder="在正文后添加的内容，可留空"
+                    placeholderTextColor={c.foregroundMuted}
+                    style={{
+                      color: c.foreground,
+                      borderWidth: 1,
+                      borderColor: c.border,
+                      borderRadius: 6,
+                      padding: 8,
+                      minHeight: 60,
+                      maxHeight: 130,
+                      fontSize: 13,
+                      lineHeight: 20,
+                    }}
+                  />
+                  {button(
+                    "保存会话前后缀",
+                    () =>
+                      void run(async () => {
+                        await persistSettings();
+                      }),
+                    !settingsDirty,
+                  )}
+                </>
+              ) : null}
+            </View>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              {button(
+                `草稿箱 (${activeCount})`,
+                () => {
+                  setArchived(false);
+                  setSelected("");
+                  setConfirmArchiveAll(false);
+                  setConfirmClear(false);
+                },
+                !archived,
+              )}
+              <View
+                ref={motion.archiveTabRef}
+                collapsable={false}
+                style={motion.tabStyle}
+              >
+                {button(
+                  `已归档 (${archiveCount})`,
+                  () => {
+                    setArchived(true);
+                    setSelected("");
+                    setConfirmArchiveAll(false);
+                    setConfirmClear(false);
+                  },
+                  archived,
+                )}
+              </View>
+            </View>
+            {motion.feedback ? (
+              <View
+                accessibilityLiveRegion="polite"
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 7,
+                  paddingHorizontal: 10,
+                  paddingVertical: 8,
+                  borderRadius: 8,
+                  backgroundColor: c.surface2,
+                }}
+              >
+                <Icon name="Archive" size={14} color={c.statusSuccess} />
+                <Text style={{ flex: 1, color: c.statusSuccess, fontSize: 12 }}>
+                  已移入归档 · {motion.feedback.count} 条草稿
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="查看刚归档的草稿"
+                  disabled={busy}
+                  onPress={() => {
+                    setArchived(true);
+                    setSelected(motion.feedback!.id);
+                    setConfirmArchiveAll(false);
+                    setConfirmClear(false);
+                  }}
+                  style={{ padding: 4, opacity: busy ? 0.5 : 1 }}
+                >
+                  <Text style={{ color: c.accent, fontSize: 12 }}>
+                    查看归档
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+            {query.isLoading ? (
+              <Text style={{ color: c.foregroundMuted }}>正在读取草稿…</Text>
+            ) : query.error ? (
+              <Text style={{ color: c.statusDanger }}>
+                读取草稿失败，请重新打开重试。
+              </Text>
+            ) : !drafts.length ? (
+              <View
+                style={{ paddingVertical: 35, alignItems: "center", gap: 9 }}
+              >
+                <Icon name="NotebookPen" size={30} color={c.foregroundMuted} />
+                <Text style={{ color: c.foregroundMuted }}>
+                  {archived
+                    ? "暂无已归档草稿。"
+                    : "还没有草稿。把临时想法记在这里。"}
+                </Text>
+              </View>
+            ) : (
+              <>
+                <View ref={motion.listRef} collapsable={false}>
+                  <ScrollView
+                    horizontal
+                    style={{ maxHeight: 94 }}
+                    contentContainerStyle={{ gap: 8, paddingBottom: 4 }}
+                    keyboardShouldPersistTaps="handled"
+                  >
+                    {drafts.map((d, i) => (
+                      <View key={d.id} style={motion.cardStyle(d.id)}>
+                        <Pressable
+                          ref={(view) => {
+                            if (view) motion.cardRefs.current.set(d.id, view);
+                            else motion.cardRefs.current.delete(d.id);
+                          }}
+                          disabled={busy}
+                          accessibilityRole="button"
+                          accessibilityLabel={`打开草稿 ${i + 1}`}
+                          onPress={() => {
+                            setSelected(d.id);
+                            setConfirmClose(false);
+                          }}
+                          style={{
+                            width: 172,
+                            padding: 10,
+                            borderRadius: 8,
+                            borderWidth: 1,
+                            borderColor:
+                              d.id === current?.id ? c.accent : c.border,
+                            backgroundColor:
+                              d.id === current?.id ? c.surface2 : c.surface0,
+                            gap: 4,
+                          }}
+                        >
+                          <Text
+                            style={{
+                              color: c.foreground,
+                              fontSize: 12,
+                              fontWeight: "600",
+                            }}
+                            numberOfLines={1}
+                          >
+                            {buffers[d.id]?.text
+                              .split("\n")
+                              .find((x) => x.trim()) ||
+                              d.text.split("\n").find((x) => x.trim()) ||
+                              `草稿 ${i + 1}`}
+                          </Text>
+                          <Text
+                            style={{ color: c.foregroundMuted, fontSize: 11 }}
+                          >
+                            {d.delivery === "sent"
+                              ? "✓ 已发送 · "
+                              : d.delivery === "sending" ||
+                                  d.delivery === "uncertain"
+                                ? "发送结果待核对 · "
+                                : ""}
+                            {isDirty(d)
+                              ? "● 未保存"
+                              : new Date(
+                                  archived
+                                    ? d.archivedAt!
+                                    : buffers[d.id]?.editedAt ||
+                                      d.editedAt ||
+                                      d.updatedAt,
+                                ).toLocaleString()}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    ))}
+                  </ScrollView>
+                </View>
+                {archived ? (
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 10,
                       padding: 10,
                       borderRadius: 8,
                       borderWidth: 1,
-                      borderColor: d.id === current?.id ? c.accent : c.border,
-                      backgroundColor:
-                        d.id === current?.id ? c.surface2 : c.surface0,
-                      gap: 4,
+                      borderColor: c.border,
+                      backgroundColor: c.surface2,
                     }}
                   >
                     <Text
                       style={{
-                        color: c.foreground,
+                        flex: 1,
+                        color: c.foregroundMuted,
                         fontSize: 12,
-                        fontWeight: "600",
                       }}
-                      numberOfLines={1}
                     >
-                      {buffers[d.id]?.text.split("\n").find((x) => x.trim()) ||
-                        d.text.split("\n").find((x) => x.trim()) ||
-                        `草稿 ${i + 1}`}
+                      此草稿已归档。恢复后将移回草稿箱，可继续编辑。
                     </Text>
-                    <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>
-                      {d.delivery === "sent"
-                        ? "✓ 已发送 · "
-                        : d.delivery === "sending" || d.delivery === "uncertain"
-                          ? "发送结果待核对 · "
-                          : ""}
-                      {isDirty(d)
-                        ? "● 未保存"
-                        : new Date(
-                            archived
-                              ? d.archivedAt!
-                              : buffers[d.id]?.editedAt ||
-                                d.editedAt ||
-                                d.updatedAt,
-                          ).toLocaleString()}
-                    </Text>
-                  </Pressable>
-                ))}
-              </ScrollView>
-              {archived ? (
+                    {button(
+                      "恢复",
+                      () =>
+                        void run(async () => {
+                          if (current) {
+                            const restored = await restore({
+                              ...scope,
+                              id: current.id,
+                              revision: current.revision,
+                            });
+                            update(restored);
+                            setArchived(false);
+                            setSelected(restored.id);
+                            setConfirmArchiveAll(false);
+                            setConfirmClear(false);
+                          }
+                        }),
+                      current?.delivery === "sending",
+                    )}
+                  </View>
+                ) : null}
                 <View
                   style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 10,
-                    padding: 10,
-                    borderRadius: 8,
                     borderWidth: 1,
                     borderColor: c.border,
-                    backgroundColor: c.surface2,
+                    borderRadius: 12,
+                    backgroundColor: c.surface0,
+                    padding: 12,
+                    gap: 8,
                   }}
                 >
-                  <Text
-                    style={{ flex: 1, color: c.foregroundMuted, fontSize: 12 }}
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                    }}
                   >
-                    此草稿已归档。恢复后将移回草稿箱，可继续编辑。
-                  </Text>
-                  {button(
-                    "恢复",
-                    () =>
-                      void run(async () => {
-                        if (current) {
-                          const restored = await restore({
-                            ...scope,
-                            id: current.id,
-                            revision: current.revision,
-                          });
-                          update(restored);
-                          setArchived(false);
-                          setSelected(restored.id);
-                          setConfirmArchiveAll(false);
-                        }
-                      }),
-                    current?.delivery === "sending",
-                  )}
+                    <Text style={{ color: c.foreground, fontSize: 12 }}>
+                      应用会话前缀与后缀
+                    </Text>
+                    <Switch
+                      accessibilityLabel="当前草稿应用前后缀"
+                      value={applyAffixes}
+                      disabled={
+                        busy || confirmArchiveAll || confirmClear || archived
+                      }
+                      onValueChange={(value) => edit({ applyAffixes: value })}
+                      trackColor={{ true: c.accent, false: c.border }}
+                    />
+                  </View>
+                  {affixPreview("前缀", prefix)}
+                  <View ref={editorRef} collapsable={false}>
+                    <TextInput
+                      key={current?.id}
+                      accessibilityLabel="草稿内容"
+                      multiline
+                      scrollEnabled
+                      editable={
+                        !busy &&
+                        !confirmArchiveAll &&
+                        !confirmClear &&
+                        !archived
+                      }
+                      autoFocus
+                      textAlignVertical="top"
+                      placeholder="记录你的想法…\n\n支持多行长文本，可以随时切换草稿。"
+                      placeholderTextColor={c.foregroundMuted}
+                      value={text}
+                      onChangeText={(value) => edit({ text: value })}
+                      style={{
+                        color: c.foreground,
+                        fontSize: 14,
+                        lineHeight: 22,
+                        minHeight: 180,
+                        maxHeight: 300,
+                      }}
+                    />
+                  </View>
+                  {affixPreview("后缀", suffix)}
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                    }}
+                  >
+                    <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>
+                      {text.length.toLocaleString()} 字符 ·{" "}
+                      {dirtyCurrent
+                        ? "未保存"
+                        : current?.delivery === "sent"
+                          ? "✓ 已发送"
+                          : current?.delivery === "sending" ||
+                              current?.delivery === "uncertain"
+                            ? "发送结果待核对"
+                            : "已保存"}
+                    </Text>
+                    {button(
+                      busy ? "处理中…" : "保存草稿",
+                      () =>
+                        void run(async () => {
+                          if (current) await persist(current);
+                        }),
+                      !dirtyCurrent || archived,
+                    )}
+                  </View>
                 </View>
-              ) : null}
+
+                <View style={{ gap: 6 }}>
+                  <Text
+                    style={{ color: c.foregroundMuted, fontSize: 12 }}
+                    numberOfLines={1}
+                  >
+                    发送至：{title}
+                  </Text>
+                  <View
+                    style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}
+                  >
+                    {button(
+                      "发送",
+                      () => void dispatch(archiveAfterSend),
+                      sendDisabled,
+                    )}
+                    <Pressable
+                      accessibilityRole="checkbox"
+                      accessibilityLabel="是否归档，发送成功后归档"
+                      accessibilityState={{
+                        checked: archiveAfterSend,
+                        disabled: busy,
+                      }}
+                      disabled={busy}
+                      onPress={() =>
+                        edit({ archiveAfterSend: !archiveAfterSend })
+                      }
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 6,
+                        paddingHorizontal: 8,
+                        paddingVertical: 9,
+                        opacity: busy ? 0.5 : 1,
+                      }}
+                    >
+                      <Icon
+                        name={archiveAfterSend ? "SquareCheck" : "Square"}
+                        size={18}
+                        color={archiveAfterSend ? c.accent : c.foregroundMuted}
+                      />
+                      <Text style={{ color: c.foreground, fontSize: 12 }}>
+                        是否归档
+                      </Text>
+                    </Pressable>
+                  </View>
+                  <ForkAction
+                    colors={c}
+                    onPress={() => void branch()}
+                    disabled={!text.trim() || confirmArchiveAll}
+                    busy={busy}
+                  />
+                  {agentStatus === "running" ||
+                  agentStatus === "initializing" ? (
+                    <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>
+                      会话正在运行，草稿可以继续编辑，结束后再发送。
+                    </Text>
+                  ) : null}
+                  {current?.sentAt ? (
+                    <Text style={{ color: c.statusSuccess, fontSize: 11 }}>
+                      已发送于 {new Date(current.sentAt).toLocaleString()}
+                      {dirtyCurrent ? " · 当前修改尚未发送" : ""}
+                    </Text>
+                  ) : null}
+                  {current?.delivery === "sending" ||
+                  current?.delivery === "uncertain" ? (
+                    <Text style={{ color: c.statusWarning, fontSize: 11 }}>
+                      请先查看目标会话核对发送结果，不会自动重发。
+                    </Text>
+                  ) : null}
+                </View>
+                {!archived ? (
+                  <View
+                    style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}
+                  >
+                    {button(
+                      "归档当前草稿",
+                      () =>
+                        void run(async () => {
+                          if (!current) return;
+                          const d = await persist(current),
+                            result = await archiveOne({
+                              ...scope,
+                              id: d.id,
+                              revision: d.revision,
+                            });
+                          await motion.archive([archivedCard(d)], () =>
+                            update(result),
+                          );
+                          setSelected("");
+                          setConfirmArchiveAll(false);
+                          setConfirmClear(false);
+                        }),
+                      current?.delivery === "sending",
+                    )}
+                    {button(
+                      "归档所有草稿",
+                      () => {
+                        setConfirmClose(false);
+                        setConfirmArchiveAll(true);
+                      },
+                      !activeCount,
+                    )}
+                    {dirtyCurrent
+                      ? button("撤销本次修改", () => {
+                          if (current)
+                            setBuffers((old) => {
+                              const next = { ...old };
+                              delete next[current.id];
+                              return next;
+                            });
+                        })
+                      : null}
+                  </View>
+                ) : null}
+              </>
+            )}
+            {confirmArchiveAll ? (
               <View
                 style={{
+                  padding: 12,
+                  borderRadius: 8,
                   borderWidth: 1,
                   borderColor: c.border,
-                  borderRadius: 12,
-                  backgroundColor: c.surface0,
-                  padding: 12,
-                  gap: 8,
+                  backgroundColor: c.surface2,
+                  gap: 9,
                 }}
               >
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                  }}
-                >
-                  <Text style={{ color: c.foreground, fontSize: 12 }}>
-                    应用会话前缀与后缀
-                  </Text>
-                  <Switch
-                    accessibilityLabel="当前草稿应用前后缀"
-                    value={applyAffixes}
-                    disabled={busy || confirmArchiveAll || archived}
-                    onValueChange={(value) => edit({ applyAffixes: value })}
-                    trackColor={{ true: c.accent, false: c.border }}
-                  />
-                </View>
-                {affixPreview("前缀", prefix)}
-                <View ref={editorRef} collapsable={false}>
-                  <TextInput
-                    key={current?.id}
-                    accessibilityLabel="草稿内容"
-                    multiline
-                    scrollEnabled
-                    editable={!busy && !confirmArchiveAll && !archived}
-                    autoFocus
-                    textAlignVertical="top"
-                    placeholder="记录你的想法…\n\n支持多行长文本，可以随时切换草稿。"
-                    placeholderTextColor={c.foregroundMuted}
-                    value={text}
-                    onChangeText={(value) => edit({ text: value })}
-                    style={{
-                      color: c.foreground,
-                      fontSize: 14,
-                      lineHeight: 22,
-                      minHeight: 180,
-                      maxHeight: 300,
-                    }}
-                  />
-                </View>
-                {affixPreview("后缀", suffix)}
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                  }}
-                >
-                  <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>
-                    {text.length.toLocaleString()} 字符 ·{" "}
-                    {dirtyCurrent
-                      ? "未保存"
-                      : current?.delivery === "sent"
-                        ? "✓ 已发送"
-                        : current?.delivery === "sending" ||
-                            current?.delivery === "uncertain"
-                          ? "发送结果待核对"
-                          : "已保存"}
-                  </Text>
-                  {button(
-                    busy ? "处理中…" : "保存草稿",
-                    () =>
-                      void run(async () => {
-                        if (current) await persist(current);
-                      }),
-                    !dirtyCurrent || archived,
-                  )}
-                </View>
-              </View>
-
-              <View style={{ gap: 6 }}>
-                <Text
-                  style={{ color: c.foregroundMuted, fontSize: 12 }}
-                  numberOfLines={1}
-                >
-                  发送至：{title}
+                <Text style={{ color: c.foreground, fontWeight: "600" }}>
+                  归档草稿箱中的全部 {activeCount} 条草稿？
+                </Text>
+                <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
+                  未保存的草稿修改会先保存。归档后可在“已归档”中查看和恢复，不会发送消息。
                 </Text>
                 <View
                   style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}
                 >
                   {button(
-                    "发送",
-                    () => void dispatch(archiveAfterSend),
-                    sendDisabled,
+                    "确认归档全部",
+                    () =>
+                      void run(async () => {
+                        const target = allDrafts.filter((d) => !d.archivedAt),
+                          saved = [];
+                        for (const d of target) saved.push(await persist(d));
+                        const result = await archiveAll({
+                          ...scope,
+                          expected: saved.map((d) => ({
+                            id: d.id,
+                            revision: d.revision,
+                          })),
+                        });
+                        await motion.archive(saved.map(archivedCard), () =>
+                          qc.setQueryData(key, (old: typeof query.data) => ({
+                            ...old,
+                            settings: old?.settings || settings,
+                            drafts: result.drafts,
+                          })),
+                        );
+                        setSelected("");
+                        setConfirmClose(false);
+                        setConfirmArchiveAll(false);
+                        setConfirmClear(false);
+                      }),
                   )}
-                  <Pressable
-                    accessibilityRole="checkbox"
-                    accessibilityLabel="是否归档，发送成功后归档"
-                    accessibilityState={{
-                      checked: archiveAfterSend,
-                      disabled: busy,
-                    }}
-                    disabled={busy}
-                    onPress={() =>
-                      edit({ archiveAfterSend: !archiveAfterSend })
-                    }
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 6,
-                      paddingHorizontal: 8,
-                      paddingVertical: 9,
-                      opacity: busy ? 0.5 : 1,
-                    }}
-                  >
-                    <Icon
-                      name={archiveAfterSend ? "SquareCheck" : "Square"}
-                      size={18}
-                      color={archiveAfterSend ? c.accent : c.foregroundMuted}
-                    />
-                    <Text style={{ color: c.foreground, fontSize: 12 }}>
-                      是否归档
-                    </Text>
-                  </Pressable>
+                  {button("取消", () => setConfirmArchiveAll(false))}
                 </View>
-                <ForkAction
-                  colors={c}
-                  onPress={() => void branch()}
-                  disabled={!text.trim() || confirmArchiveAll}
-                  busy={busy}
-                />
-                {agentStatus === "running" || agentStatus === "initializing" ? (
-                  <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>
-                    会话正在运行，草稿可以继续编辑，结束后再发送。
-                  </Text>
-                ) : null}
-                {current?.sentAt ? (
-                  <Text style={{ color: c.statusSuccess, fontSize: 11 }}>
-                    已发送于 {new Date(current.sentAt).toLocaleString()}
-                    {dirtyCurrent ? " · 当前修改尚未发送" : ""}
-                  </Text>
-                ) : null}
-                {current?.delivery === "sending" ||
-                current?.delivery === "uncertain" ? (
-                  <Text style={{ color: c.statusWarning, fontSize: 11 }}>
-                    请先查看目标会话核对发送结果，不会自动重发。
-                  </Text>
-                ) : null}
               </View>
-              {!archived ? (
+            ) : null}
+
+            {notice ? (
+              <Text selectable style={{ color: c.statusDanger, fontSize: 12 }}>
+                {notice}
+              </Text>
+            ) : null}
+            {confirmClose ? (
+              <View
+                style={{
+                  padding: 10,
+                  borderRadius: 8,
+                  backgroundColor: c.surface2,
+                  gap: 8,
+                }}
+              >
+                <Text style={{ color: c.foreground }}>
+                  有 {dirty.length} 条草稿
+                  {settingsDirty ? "及会话前后缀设置" : ""}尚未保存。
+                </Text>
                 <View
                   style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}
                 >
                   {button(
-                    "归档当前草稿",
+                    "保存全部并关闭",
                     () =>
                       void run(async () => {
-                        if (!current) return;
-                        const d = await persist(current);
-                        update(
-                          await archiveOne({
-                            ...scope,
-                            id: d.id,
-                            revision: d.revision,
-                          }),
-                        );
-                        setSelected("");
-                        setConfirmArchiveAll(false);
+                        await persistSettings();
+                        for (const d of dirty) await persist(d);
+                        setConfirmClose(false);
+                        setOpen(false);
                       }),
-                    current?.delivery === "sending",
                   )}
                   {button(
-                    "归档所有草稿",
+                    "放弃修改并关闭",
                     () => {
-                      setConfirmClose(false);
-                      setConfirmArchiveAll(true);
-                    },
-                    !activeCount,
-                  )}
-                  {dirtyCurrent
-                    ? button("撤销本次修改", () => {
-                        if (current)
-                          setBuffers((old) => {
-                            const next = { ...old };
-                            delete next[current.id];
-                            return next;
-                          });
-                      })
-                    : null}
-                </View>
-              ) : null}
-            </>
-          )}
-          {confirmArchiveAll ? (
-            <View
-              style={{
-                padding: 12,
-                borderRadius: 8,
-                borderWidth: 1,
-                borderColor: c.border,
-                backgroundColor: c.surface2,
-                gap: 9,
-              }}
-            >
-              <Text style={{ color: c.foreground, fontWeight: "600" }}>
-                归档草稿箱中的全部 {activeCount} 条草稿？
-              </Text>
-              <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
-                未保存的草稿修改会先保存。归档后可在“已归档”中查看和恢复，不会发送消息。
-              </Text>
-              <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-                {button(
-                  "确认归档全部",
-                  () =>
-                    void run(async () => {
-                      const target = allDrafts.filter((d) => !d.archivedAt),
-                        saved = [];
-                      for (const d of target) saved.push(await persist(d));
-                      const result = await archiveAll({
-                        ...scope,
-                        expected: saved.map((d) => ({
-                          id: d.id,
-                          revision: d.revision,
-                        })),
-                      });
-                      qc.setQueryData(key, (old: typeof query.data) => ({
-                        ...old,
-                        settings: old?.settings || settings,
-                        drafts: result.drafts,
-                      }));
-                      setSelected("");
-                      setConfirmClose(false);
-                      setConfirmArchiveAll(false);
-                    }),
-                )}
-                {button("取消", () => setConfirmArchiveAll(false))}
-              </View>
-            </View>
-          ) : null}
-
-          {notice ? (
-            <Text selectable style={{ color: c.statusDanger, fontSize: 12 }}>
-              {notice}
-            </Text>
-          ) : null}
-          {drafts.length
-            ? button(
-                "清空当前列表",
-                () => {
-                  setConfirmArchiveAll(false);
-                  setConfirmClear(true);
-                },
-                confirmClear,
-                true,
-              )
-            : null}
-          {confirmClear ? (
-            <View
-              style={{
-                padding: 12,
-                borderRadius: 8,
-                backgroundColor: c.surface2,
-                gap: 8,
-              }}
-            >
-              <Text style={{ color: c.foreground }}>
-                确认删除{archived ? "已归档" : "草稿箱"}中的全部 {drafts.length}{" "}
-                条草稿？
-              </Text>
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                {button(
-                  "确认清空",
-                  () =>
-                    void run(async () => {
-                      const expected = drafts.map(({ id, revision }) => ({
-                        id,
-                        revision,
-                      }));
-                      await clear({ ...scope, archived, expected });
-                      const ids = new Set(expected.map((d) => d.id));
-                      setBuffers((old) =>
-                        Object.fromEntries(
-                          Object.entries(old).filter(([id]) => !ids.has(id)),
-                        ),
-                      );
-                      setSelected("");
-                      setConfirmClear(false);
-                      await query.refetch();
-                    }),
-                  false,
-                  true,
-                )}
-                {button("取消清空", () => setConfirmClear(false))}
-              </View>
-            </View>
-          ) : null}
-          {confirmClose ? (
-            <View
-              style={{
-                padding: 10,
-                borderRadius: 8,
-                backgroundColor: c.surface2,
-                gap: 8,
-              }}
-            >
-              <Text style={{ color: c.foreground }}>
-                有 {dirty.length} 条草稿
-                {settingsDirty ? "及会话前后缀设置" : ""}尚未保存。
-              </Text>
-              <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-                {button(
-                  "保存全部并关闭",
-                  () =>
-                    void run(async () => {
-                      await persistSettings();
-                      for (const d of dirty) await persist(d);
+                      setBuffers({});
+                      setSettingsBuffer(null);
                       setConfirmClose(false);
                       setOpen(false);
-                    }),
-                )}
-                {button(
-                  "放弃修改并关闭",
-                  () => {
-                    setBuffers({});
-                    setSettingsBuffer(null);
-                    setConfirmClose(false);
-                    setOpen(false);
-                  },
-                  false,
-                  true,
-                )}
-                {button("继续编辑", () => setConfirmClose(false))}
+                    },
+                    false,
+                    true,
+                  )}
+                  {button("继续编辑", () => setConfirmClose(false))}
+                </View>
               </View>
-            </View>
-          ) : null}
+            ) : null}
+            {drafts.length
+              ? button(
+                  "清空当前列表",
+                  () => {
+                    setConfirmArchiveAll(false);
+                    setConfirmClear(true);
+                  },
+                  confirmClear,
+                  true,
+                )
+              : null}
+            {confirmClear ? (
+              <View
+                style={{
+                  padding: 12,
+                  borderRadius: 8,
+                  backgroundColor: c.surface2,
+                  gap: 8,
+                }}
+              >
+                <Text style={{ color: c.foreground }}>
+                  确认删除{archived ? "已归档" : "草稿箱"}中的全部{" "}
+                  {drafts.length} 条草稿？
+                </Text>
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  {button(
+                    "确认清空",
+                    () =>
+                      void run(async () => {
+                        const expected = drafts.map(({ id, revision }) => ({
+                          id,
+                          revision,
+                        }));
+                        await clear({ ...scope, archived, expected });
+                        const ids = new Set(expected.map((d) => d.id));
+                        setBuffers((old) =>
+                          Object.fromEntries(
+                            Object.entries(old).filter(([id]) => !ids.has(id)),
+                          ),
+                        );
+                        setSelected("");
+                        setConfirmClear(false);
+                        await query.refetch();
+                      }),
+                    false,
+                    true,
+                  )}
+                  {button("取消清空", () => setConfirmClear(false))}
+                </View>
+              </View>
+            ) : null}
+            {motion.overlay}
+          </View>
         </Modal.Content>
       </Modal>
     </>

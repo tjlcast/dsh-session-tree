@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
 
+const { name: packageName, version } = JSON.parse(
+  await readFile(new URL("../package.json", import.meta.url), "utf8"),
+);
 const temp = await mkdtemp(join(tmpdir(), "dsh-session-tree-"));
+const artifacts = resolve("test-results/runtime");
+await mkdir(artifacts, { recursive: true });
 const home = join(temp, "home");
 const requests = [];
 const model = createServer(async (req, res) => {
@@ -40,7 +45,19 @@ const model = createServer(async (req, res) => {
   const summary = JSON.stringify(input.system).includes(
     "Summarize the supplied transcript",
   );
-  const answer = summary ? "Fixture checkpoint" : "Fixture assistant reply";
+  const naming = JSON.stringify(input.system).includes(
+    "Only propose a concise conversation title",
+  );
+  const answer = naming
+    ? "研发>会话导航功能迁移"
+    : summary
+      ? "Fixture checkpoint"
+      : body.includes("Fixture question one")
+        ? "Fixture assistant reply" +
+          "\n\n" +
+          "Long reply paragraph. ".repeat(140) +
+          "\n\nEnd of long preview fixture."
+        : "Fixture assistant reply";
   res.writeHead(200, {
     "content-type": "text/event-stream",
     "cache-control": "no-cache",
@@ -64,6 +81,7 @@ const model = createServer(async (req, res) => {
     },
   });
   if (summary && body.includes("fixture-slow-summary")) await delay(2_000);
+  if (naming) await delay(body.includes("fixture-slow-title") ? 4_000 : 1_500);
   if (res.destroyed) return;
   emit({
     type: "content_block_start",
@@ -136,12 +154,15 @@ async function startHost() {
       output += data;
     });
   let url;
-  for (let tries = 0; tries < 150 && !url; tries++) {
+  for (let tries = 0; tries < 600 && !url; tries++) {
     if (app.exitCode !== null) break;
     url = output.match(/dsh web:\s+(http[^\s]+)/)?.[1];
     if (!url) await delay(200);
   }
-  assert.ok(url, "DSH did not start");
+  assert.ok(
+    url,
+    `DSH did not start (exit=${app.exitCode}, signal=${app.signalCode}): ${clean(output)}`,
+  );
   return url;
 }
 async function stopHost() {
@@ -165,7 +186,7 @@ try {
     "--profile",
     profile,
     "add",
-    resolve("dsh-session-tree-1.0.0.tgz"),
+    resolve(`${packageName}-${version}.tgz`),
   );
   const url = await startHost();
   const opts =
@@ -175,6 +196,7 @@ try {
   browser = await chromium.launch(opts);
   const context = await browser.newContext({
     locale: "en-US",
+    viewport: { width: 1440, height: 1000 },
     permissions: ["clipboard-read", "clipboard-write"],
   });
   const page = await context.newPage();
@@ -344,7 +366,25 @@ try {
   );
 
   const drag = page.getByRole("button", { name: "长按拖动 Fixture Sibling" });
-  const sourceRow = page.getByTestId("navigator-session-" + sessionId);
+  const sourceRow = page
+    .getByTestId("navigator-session-" + sessionId)
+    .filter({ visible: true });
+  const preview = sourceRow.getByText(/^Fixture assistant reply/);
+  await expect(preview).toBeVisible();
+  const size = await preview.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return {
+      tag: element.tagName,
+      height: element.clientHeight,
+      maxBlockSize: style.maxBlockSize,
+      lineHeight: parseFloat(style.lineHeight),
+      viewportHeight: element.getBoundingClientRect().height,
+    };
+  });
+  assert.equal(size.lineHeight, 18, JSON.stringify(size));
+  assert.ok(size.height <= 36, JSON.stringify(size));
+  await page.getByRole("button", { name: "折叠会话详情与消息" }).click();
+  await drag.scrollIntoViewIfNeeded();
   const origin = await drag.boundingBox();
   await page.mouse.move(origin.x + 10, origin.y + origin.height / 2);
   await page.mouse.down();
@@ -398,6 +438,11 @@ try {
     .fill("SUFFIX");
   await draftDialog.getByRole("button", { name: "保存会话前后缀" }).click();
   await draftDialog.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(draftDialog.getByTestId("draft-archive-flight")).toBeVisible();
+  await expect(
+    draftDialog.getByRole("button", { name: "查看刚归档的草稿" }),
+  ).toBeEnabled();
+  await page.screenshot({ path: join(artifacts, "draft-archive.png") });
   await eventually(
     () => plugin("drafts.list", scope),
     (value) =>
@@ -414,8 +459,18 @@ try {
   await draftDialog.getByRole("button", { name: "已归档 (1)" }).click();
   await draftDialog.getByRole("button", { name: "恢复", exact: true }).click();
   await expect(draftInput).toBeEditable();
+  await draftDialog.getByRole("button", { name: "归档当前草稿" }).click();
+  await expect(draftDialog.getByTestId("draft-archive-flight")).toBeVisible();
+  await draftDialog.getByRole("button", { name: "查看刚归档的草稿" }).click();
+  await draftDialog.getByRole("button", { name: "恢复", exact: true }).click();
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await draftDialog.getByRole("button", { name: "归档所有草稿" }).click();
   await draftDialog.getByRole("button", { name: "确认归档全部" }).click();
+  await expect(
+    draftDialog.getByRole("button", { name: "查看刚归档的草稿" }),
+  ).toBeEnabled();
+  await expect(draftDialog.getByTestId("draft-archive-flight")).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   await draftDialog.getByRole("button", { name: "已归档 (1)" }).click();
   await draftDialog.getByRole("button", { name: "清空当前列表" }).click();
   await draftDialog.getByRole("button", { name: "确认清空" }).click();
@@ -441,6 +496,33 @@ try {
   assert.equal(snapshot.pairs, 8);
   await sourceRow.getByRole("button", { name: "复制对话文本" }).click();
   const copyDialog = page.getByRole("dialog", { name: "复制对话文本" });
+  const requestsBeforeRecentCopy = requests.length;
+  const keepInput = copyDialog.getByRole("textbox", {
+    name: "原样保留最近问答对数",
+    exact: true,
+  });
+  const maximumInput = copyDialog.getByRole("textbox", {
+    name: "AI 最多处理的较早问答对数",
+    exact: true,
+  });
+  await maximumInput.fill("0");
+  await keepInput.fill("0");
+  await expect(
+    copyDialog.getByRole("button", { name: "仅复制最近原文", exact: true }),
+  ).toBeDisabled();
+  await keepInput.fill("3");
+  await expect(maximumInput).toHaveValue("0");
+  await copyDialog
+    .getByRole("button", { name: "仅复制最近原文", exact: true })
+    .click();
+  const recentOnly = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(recentOnly, /Fixture question 6[\s\S]*Fixture question 8/);
+  assert.doesNotMatch(
+    recentOnly,
+    /Fixture checkpoint|最近.*次|fixture-slow-summary|Fixture question one/,
+  );
+  assert.equal(requests.length, requestsBeforeRecentCopy);
+  await sourceRow.getByRole("button", { name: "复制对话文本" }).click();
   await copyDialog
     .getByRole("textbox", { name: "原样保留最近问答对数", exact: true })
     .fill("3");
@@ -505,6 +587,77 @@ try {
     .last()
     .click();
 
+  const testSessions = await Promise.all(
+    Array.from({ length: 12 }, async (_, i) => {
+      const { sessionId } = await native("session.create", {
+        request: { workspaceId },
+      });
+      await native("session.rename", {
+        request: { sessionId, title: "Scroll fixture " + i },
+      });
+      return sessionId;
+    }),
+  );
+  const list = page
+    .getByTestId("navigator-session-list")
+    .filter({ has: sourceRow });
+  await expect
+    .poll(() =>
+      list.locator('[data-testid^="navigator-session-session-"]').count(),
+    )
+    .toBeGreaterThanOrEqual(testSessions.length + 3);
+  await list.evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  const viewport = await list.boundingBox();
+  assert.ok(viewport.height > 70, "session list keeps a visible viewport");
+  const last = list
+    .locator('[data-testid^="navigator-session-session-"]')
+    .last();
+  await expect(last).not.toBeInViewport();
+  await page.mouse.move(viewport.x + 18, viewport.y + viewport.height / 2);
+  await page.mouse.wheel(0, 2600);
+  await expect
+    .poll(() => list.evaluate((element) => element.scrollTop))
+    .toBeGreaterThan(0);
+  await expect(last).toBeInViewport();
+  await page.mouse.wheel(0, -2600);
+  await expect
+    .poll(() => list.evaluate((element) => element.scrollTop))
+    .toBe(0);
+  console.log(
+    "Long replies stay compact and the last row is reachable using the mouse wheel",
+  );
+  await sourceRow.scrollIntoViewIfNeeded();
+  await sourceRow
+    .getByRole("button", { name: "会话定位", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Open right sidebar", exact: true })
+    .waitFor();
+  await navButton.click();
+  await expect(
+    sourceRow.getByRole("button", { name: /● 当前 · Fixture Source/ }),
+  ).toBeVisible();
+  const currentRow = list
+    .locator('[data-testid^="navigator-session-session-"]')
+    .filter({ hasText: "● 当前 ·" })
+    .first();
+  await page
+    .getByRole("textbox", { name: "搜索会话", exact: true })
+    .fill("missing-session-query");
+  await page.getByRole("button", { name: "定位当前会话", exact: true }).click();
+  await expect(
+    page.getByRole("textbox", { name: "搜索会话", exact: true }),
+  ).toHaveValue("");
+  await expect(currentRow).toBeInViewport();
+  await page.screenshot({ path: join(artifacts, "locate-current.png") });
+  await list.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await page.getByRole("button", { name: "定位当前会话", exact: true }).click();
+  await expect(currentRow).toBeInViewport();
+
   await page
     .getByRole("checkbox", { name: "分栏显示所有收藏（含当前）" })
     .click();
@@ -517,8 +670,113 @@ try {
   await expect(
     page.getByRole("button", { name: "展开 workspace：other-workspace" }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "折叠 workspace：workspace" }).click();
+  await page
+    .getByRole("button", { name: /查看收藏 workspace：other-workspace/ })
+    .click();
+  const otherColumn = page
+    .getByRole("button", { name: "折叠 workspace：other-workspace" })
+    .locator("..");
+  await otherColumn
+    .getByRole("button", { name: "定位当前会话", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "折叠 workspace：workspace" }),
+  ).toBeVisible();
+  await expect(currentRow).toBeInViewport();
+  await page
+    .getByRole("checkbox", { name: "分栏显示所有收藏（含当前）" })
+    .click();
+  console.log(
+    "Locate-current clears search, reveals the current node repeatedly and returns from another column",
+  );
+
+  await sourceRow.scrollIntoViewIfNeeded();
+  await sourceRow
+    .getByRole("button", { name: "AI 重新命名", exact: true })
+    .click();
+  const namingDialog = page.getByRole("dialog", { name: "AI 命名会话" });
+  await expect(
+    namingDialog.getByRole("textbox", { name: "会话命名要求" }),
+  ).toHaveValue("类型>会话概要\n类型有： 研发、闲聊、调研等等");
+  await namingDialog
+    .getByRole("textbox", { name: "会话命名要求" })
+    .fill("突出会话导航迁移");
+  await namingDialog
+    .getByRole("button", { name: "生成命名建议", exact: true })
+    .click();
+  await namingDialog
+    .getByRole("button", { name: "后台运行", exact: true })
+    .click();
+  assert.equal(
+    (await plugin("catalog")).sessions.find((row) => row.id === sessionId)
+      .title,
+    "Fixture Source",
+  );
+  const backgroundJob = (await plugin("naming.resume", scope)).job;
+  assert.ok(backgroundJob);
   await page.reload();
   await navButton.click();
+  await expect(
+    sourceRow.getByRole("button", { name: "确认使用新会话名称" }),
+  ).toBeEnabled();
+  await sourceRow.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(artifacts, "naming-proposal.png") });
+  assert.equal(
+    (await plugin("catalog")).sessions.find((row) => row.id === sessionId)
+      .title,
+    "Fixture Source",
+  );
+  assert.equal(
+    (await plugin("naming.resume", scope)).job.jobId,
+    backgroundJob.jobId,
+  );
+  await sourceRow.getByRole("button", { name: "确认使用新会话名称" }).click();
+  await expect(
+    sourceRow.getByRole("button", { name: "确认使用新会话名称" }),
+  ).toHaveCount(0);
+  await expect(sourceRow.getByText(/研发>会话导航功能迁移$/)).toBeVisible();
+  assert.equal((await plugin("naming.resume", scope)).job, null);
+  assert.equal(
+    (await plugin("lineage.read", { workspaceId })).edges.find(
+      (edge) => edge.child === fork.agentId,
+    ).parent,
+    sessionId,
+  );
+  await sourceRow
+    .getByRole("button", { name: "AI 重新命名", exact: true })
+    .click();
+  await namingDialog
+    .getByRole("textbox", { name: "会话命名要求" })
+    .fill("fixture-slow-title");
+  await namingDialog
+    .getByRole("button", { name: "生成命名建议", exact: true })
+    .click();
+  await namingDialog
+    .getByRole("button", { name: "停止 AI 命名处理", exact: true })
+    .click();
+  await expect(
+    namingDialog.getByRole("button", { name: "生成命名建议", exact: true }),
+  ).toBeEnabled();
+  assert.equal((await plugin("naming.resume", scope)).job, null);
+  await namingDialog
+    .getByRole("button", { name: "关闭", exact: true })
+    .last()
+    .click();
+  const titleRequests = requests.filter((value) =>
+    JSON.stringify(value.system).includes(
+      "Only propose a concise conversation title",
+    ),
+  );
+  assert.ok(titleRequests.length >= 1 && titleRequests.length <= 2);
+  assert.ok(titleRequests.every((value) => !value.tools?.length));
+  assert.match(
+    JSON.stringify(titleRequests[0].messages),
+    /Fixture question one/,
+  );
+  console.log(
+    "AI naming survives browser reload, applies only after confirmation, preserves lineage and supports explicit cancellation",
+  );
   await expect(
     page.getByRole("button", { name: /查看收藏 workspace：other-workspace/ }),
   ).toBeVisible();
@@ -534,6 +792,12 @@ try {
   const persistedFavorites = await plugin("workspaces.favorites");
   assert.ok(persistedFavorites.favorites.some((w) => w.id === otherId));
   const restored = await plugin("drafts.list", scope);
+  assert.equal(
+    (await plugin("catalog")).sessions.find((row) => row.id === sessionId)
+      .title,
+    "研发>会话导航功能迁移",
+  );
+  assert.equal((await plugin("naming.resume", scope)).job, null);
   assert.equal(restored.settings.prefix, "PREFIX");
   assert.equal(restored.settings.suffix, "SUFFIX");
   assert.equal(restored.drafts.length, 0);
@@ -584,6 +848,9 @@ try {
   if (browser) {
     for (const context of browser.contexts())
       for (const page of context.pages()) {
+        await page
+          .screenshot({ path: join(artifacts, "failure.png") })
+          .catch(() => {});
         console.error(
           (
             await page
@@ -603,5 +870,7 @@ try {
     model.close(resolve);
     model.closeAllConnections();
   });
-  await rm(temp, { recursive: true, force: true, maxRetries: 6 });
+  if (process.env.DSH_E2E_KEEP_TEMP)
+    console.log("Retained isolated test home:", temp);
+  else await rm(temp, { recursive: true, force: true, maxRetries: 6 });
 }

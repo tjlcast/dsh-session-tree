@@ -63,7 +63,7 @@ test("maximum only limits the most recent older rounds; latest six rounds stay b
     "summary" + RECENT_SEPARATOR + formatMessages(messages.slice(18)),
   );
   assert.equal(selectOlderRounds(parts.olderRounds, 6).text, parts.olderText);
-  for (const n of [0, -1, 7, 1.5, NaN, Infinity])
+  for (const n of [-1, 7, 1.5, NaN, Infinity])
     assert.throws(() => selectOlderRounds(parts.olderRounds, n), /问答对数/);
 });
 
@@ -117,4 +117,25 @@ test("keep one and compress one retains only the chosen rounds and fences user-q
     combineSummary("AI summary", parts.recentText, 1),
     "AI summary" + recentSeparator(1) + parts.recentText,
   );
+});
+
+test("zero older rounds produces no AI input while retained count alone determines copied text", () => {
+  const messages = Array.from({ length: 8 }, (_, i) => [
+    { role: "user", text: `user ${i}` },
+    { role: "assistant", text: `final ${i}` },
+  ]).flat();
+  for (const keep of [1, 3, 8]) {
+    const parts = partitionTranscript(messages, keep),
+      selected = selectOlderRounds(parts.olderRounds, 0);
+    assert.equal(selected.text, "");
+    assert.equal(selected.pairs, 0);
+    assert.equal(selected.omittedPairs, 8 - keep);
+    assert.equal(
+      parts.recentText,
+      formatMessages(messages.slice((8 - keep) * 2)),
+    );
+  }
+  const none = partitionTranscript(messages, 0);
+  assert.equal(selectOlderRounds(none.olderRounds, 0).text, "");
+  assert.equal(none.recentText, "");
 });

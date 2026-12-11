@@ -90,9 +90,11 @@ export function TranscriptCopy({
         .length;
       setMaximum(
         String(
-          maximum === String(available)
-            ? next
-            : Math.min(Number(maximum) || next, next),
+          maximum === "0"
+            ? 0
+            : maximum === String(available)
+              ? next
+              : Math.min(Number(maximum) || next, next),
         ),
       );
     }
@@ -100,7 +102,7 @@ export function TranscriptCopy({
   const validMaximum =
     /^\d+$/.test(maximum) &&
     Number.isSafeInteger(Number(maximum)) &&
-    Number(maximum) >= 1 &&
+    Number(maximum) >= 0 &&
     Number(maximum) <= available;
   const selected =
     parts && validMaximum
@@ -161,6 +163,27 @@ export function TranscriptCopy({
   }
   async function compress(newAttempt = false) {
     if (!raw || !parts || !selected) return;
+    if (selected.pairs === 0) {
+      if (!parts.recentText.trim()) {
+        setError("两项数量均为 0，没有可复制内容；请增加原样保留对数。");
+        return;
+      }
+      setCopying(true);
+      setError("");
+      try {
+        await copyText(parts.recentText);
+        if (mounted.current) {
+          onStatus(`已复制最近 ${Number(keep)} 对问答原文，未调用 AI`);
+          setOpen(false);
+        }
+      } catch (e) {
+        if (mounted.current)
+          setError(`复制失败：${e instanceof Error ? e.message : String(e)}`);
+      } finally {
+        if (mounted.current) setCopying(false);
+      }
+      return;
+    }
     if (newAttempt) requestKey.current = "";
     if (!requestKey.current)
       requestKey.current = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
@@ -452,7 +475,7 @@ export function TranscriptCopy({
                 }}
               >
                 {validKeep
-                  ? "设为 0 仅复制摘要；设为全部问答对数时无需 AI，可直接原样复制。"
+                  ? "设为 0 不保留最近原文；与 AI 数量同时为 0 时没有可复制内容。"
                   : `请输入 0–${raw?.pairs || 0} 之间的整数。`}
               </Text>
               <View style={{ height: 1, backgroundColor: c.border }} />
@@ -473,7 +496,7 @@ export function TranscriptCopy({
                   accessibilityLabel="AI 最多处理的较早问答对数"
                   keyboardType="number-pad"
                   value={maximum}
-                  editable={validKeep && available > 0}
+                  editable={validKeep}
                   onChangeText={(value) => {
                     setMaximum(value);
                     requestKey.current = "";
@@ -495,8 +518,8 @@ export function TranscriptCopy({
                 />
                 <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
                   {available > 0
-                    ? `对 · 可选 1–${available} 对`
-                    : "没有需要压缩的较早问答"}
+                    ? `对 · 可选 0–${available} 对`
+                    : "对 · 仅可选 0，无需 AI"}
                 </Text>
                 {button(
                   "全部",
@@ -521,12 +544,16 @@ export function TranscriptCopy({
                 }}
               >
                 {selected
-                  ? `AI 处理 ${selected.pairs} 对较早问答 + 原样保留最近 ${Number(keep)} 对。`
+                  ? selected.pairs === 0
+                    ? Number(keep) > 0
+                      ? `不调用 AI，仅复制最近 ${Number(keep)} 对问答原文。`
+                      : "两项数量均为 0，没有可复制内容。"
+                    : `AI 处理 ${selected.pairs} 对较早问答 + 原样保留最近 ${Number(keep)} 对。`
                   : validKeep && available === 0
                     ? "全部问答已选择原样保留，无需调用 AI。"
-                    : `请输入 1–${available} 之间的整数。`}
+                    : `请输入 0–${available} 之间的整数。`}
               </Text>
-              {selected && selected.omittedPairs > 0 ? (
+              {selected && selected.pairs > 0 && selected.omittedPairs > 0 ? (
                 <Text
                   style={{
                     color: c.statusWarning,
@@ -615,11 +642,17 @@ export function TranscriptCopy({
           <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
             {phase === "choice" || phase === "cancelled"
               ? button(
-                  phase === "cancelled" ? "重新开始压缩" : "AI 压缩后复制",
-                  "Sparkles",
+                  selected?.pairs === 0
+                    ? "仅复制最近原文"
+                    : phase === "cancelled"
+                      ? "重新开始压缩"
+                      : "AI 压缩后复制",
+                  selected?.pairs === 0 ? "Copy" : "Sparkles",
                   () => void compress(phase === "cancelled"),
                   true,
-                  !validKeep || !validMaximum,
+                  !validKeep ||
+                    !validMaximum ||
+                    (selected?.pairs === 0 && !parts?.recentText.trim()),
                 )
               : null}
             {processing
@@ -666,7 +699,7 @@ export function TranscriptCopy({
                   stopping,
                 )
               : null}
-            {button("原样复制", "Copy", () => void copyOriginal())}
+            {button("原样复制全部对话", "Copy", () => void copyOriginal())}
             {button(processing ? "稍后查看" : "关闭", "X", close)}
           </View>
         </Modal.Content>

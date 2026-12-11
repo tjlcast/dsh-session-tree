@@ -6,6 +6,7 @@ import { RPC_PREFIX } from "./shared/rpc";
 import { createSessionHost, type DshServices } from "./server/dsh";
 import type { Server } from "./server/contracts";
 import { registerCompression } from "./server/compression";
+import { registerNaming } from "./server/naming";
 import { registerDrafts } from "./server/drafts";
 import { registerFork } from "./server/fork";
 import { forkRequests } from "./server/fork-requests";
@@ -39,6 +40,7 @@ export const inject = [
   "workspaceRegistry",
   "sessionPersistence",
   "sessions",
+  "sessionProjectionCache",
   "agents",
   "fileUploads",
   "llm",
@@ -78,6 +80,7 @@ export async function apply(ctx: Context) {
   registerFork(server);
   ctx.effect(() => registerDrafts(server, host), name + ".drafts");
   ctx.effect(() => registerCompression(server), name + ".compression");
+  ctx.effect(() => registerNaming(server), name + ".naming");
   ctx.effect(
     () =>
       ctx.connection.fetch.register({

@@ -47,6 +47,9 @@ function css(style: Props["style"]): CSSProperties {
     textAlignVertical: _align,
     ...rest
   } = merged as Style;
+  // Component styles use pixel line heights; React treats bare numbers as ratios.
+  if (typeof rest.lineHeight === "number")
+    rest.lineHeight = `${rest.lineHeight}px`;
   return {
     boxSizing: "border-box",
     borderStyle: "solid",
@@ -92,6 +95,7 @@ function assign<T>(ref: Ref<T>, value: T | null) {
   else if (ref) (ref as { current: T | null }).current = value;
 }
 type ViewProps = Props & {
+  accessibilityLiveRegion?: "polite" | "assertive" | "off";
   onTouchStart?: (event: TouchEvent<HTMLDivElement>) => void;
   onLayout?: (event: {
     nativeEvent: { layout: { width: number; height: number } };
@@ -142,6 +146,7 @@ export const View = forwardRef<View, ViewProps>(function View(props, ref) {
       ref={connect}
       {...aria(props)}
       data-testid={props.testID}
+      aria-live={props.accessibilityLiveRegion}
       onTouchStart={props.onTouchStart}
       style={{
         display: "flex",
@@ -171,6 +176,7 @@ export function Text(
               display: "-webkit-box",
               WebkitBoxOrient: "vertical",
               WebkitLineClamp: props.numberOfLines,
+              maxBlockSize: `calc(${props.numberOfLines} * 1lh)`,
               overflow: "hidden",
             }
           : {}),
@@ -267,6 +273,7 @@ export function TextInput(
     placeholder?: string;
     placeholderTextColor?: string;
     multiline?: boolean;
+    maxLength?: number;
     scrollEnabled?: boolean;
     textAlignVertical?: string;
     editable?: boolean;
@@ -279,6 +286,7 @@ export function TextInput(
     ...aria(props),
     value: props.value,
     placeholder: props.placeholder,
+    maxLength: props.maxLength,
     disabled: props.editable === false,
     autoFocus: props.autoFocus,
     onFocus: props.selectTextOnFocus
@@ -313,6 +321,8 @@ export const ScrollView = forwardRef<
   ScrollView,
   Props & {
     horizontal?: boolean;
+    fillHeight?: boolean;
+    testID?: string;
     scrollEnabled?: boolean;
     keyboardShouldPersistTaps?: string;
     nestedScrollEnabled?: boolean;
@@ -350,6 +360,7 @@ export const ScrollView = forwardRef<
     <div
       ref={connect}
       {...aria(props)}
+      data-testid={props.testID}
       style={{
         minHeight: 0,
         overflowX: props.horizontal ? overflow : "hidden",
@@ -361,7 +372,8 @@ export const ScrollView = forwardRef<
         style={{
           display: "flex",
           flexDirection: props.horizontal ? "row" : "column",
-          minHeight: props.horizontal ? "100%" : undefined,
+          height: props.fillHeight ? "100%" : undefined,
+          minHeight: props.fillHeight ? 0 : undefined,
           ...css(props.contentContainerStyle),
         }}
       >
@@ -413,6 +425,8 @@ const glyphs: Record<string, string> = {
   FileText: "▤",
   RotateCcw: "↶",
   Clipboard: "▣",
+  WandSparkles: "🪄",
+  Archive: "▣",
 };
 export function Icon({
   name,
@@ -429,13 +443,46 @@ export function Icon({
     </span>
   );
 }
-export function ActivityIndicator({ color }: { color: string; size?: string }) {
+export function ActivityIndicator({
+  color,
+}: {
+  color: string;
+  size?: string | number;
+}) {
   return (
     <span role="status" aria-label="处理中" style={{ color }}>
       •••
     </span>
   );
 }
+const toast = {
+  show(
+    message: string,
+    options: { variant?: string; durationMs?: number } = {},
+  ) {
+    const node = document.createElement("div");
+    node.setAttribute("role", "status");
+    node.textContent = message;
+    Object.assign(node.style, {
+      position: "fixed",
+      bottom: "24px",
+      right: "24px",
+      zIndex: "2147483647",
+      maxWidth: "min(420px, 90vw)",
+      padding: "12px 16px",
+      borderRadius: "10px",
+      background: "Canvas",
+      color: "CanvasText",
+      border: "1px solid GrayText",
+      boxShadow: "0 4px 20px #0003",
+      fontSize: "13px",
+      pointerEvents: "none",
+    });
+    document.body.append(node);
+    setTimeout(() => node.remove(), options.durationMs ?? 2600);
+  },
+};
+export const useToast = () => toast;
 function Dialog({
   title,
   icon,

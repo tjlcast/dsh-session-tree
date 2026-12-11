@@ -26,6 +26,7 @@ export function ReplyHover({
             color: colors.foregroundMuted,
             fontSize: 12,
             lineHeight: 18,
+            whiteSpace: "normal",
           }}
           numberOfLines={2}
         >

@@ -1,3 +1,4 @@
+import { useSessionRename } from "./session-rename";
 import { useAgent, useRpc, type PluginAgentPanelProps } from "./host";
 import { ReplyHover } from "./reply-hover";
 import { Drafts } from "./drafts";
@@ -31,6 +32,7 @@ export function ReplyPreview({
   onOpen?: () => void;
   onNavigate?: (id: string) => void;
 }) {
+  const rename = useSessionRename({ agentId: id, workspaceId, title, colors });
   const get = useRpc(latestReply),
     read = useRpc(readReply),
     qc = useQueryClient();
@@ -75,6 +77,7 @@ export function ReplyPreview({
   return (
     <View style={{ padding: 9, flex: 1, gap: 4 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        {rename.action}
         <Pressable
           accessibilityRole="button"
           onPress={() => {
@@ -120,6 +123,8 @@ export function ReplyPreview({
           </Pressable>
         ) : null}
       </View>
+      {rename.proposal}
+      {rename.dialog}
       <Text
         style={{ color: colors.foregroundMuted, fontSize: 11 }}
         numberOfLines={2}

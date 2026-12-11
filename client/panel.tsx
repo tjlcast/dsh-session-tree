@@ -1,4 +1,5 @@
 import { WorkspacePicker } from "./workspaces";
+import type { RevealNodeRequest } from "../shared/reveal-node";
 import { ForkAction } from "./fork-action";
 import type { PluginAgentPanelProps } from "./host";
 import { useAgent, useAgents, useRpc, useWorkspace } from "./host";
@@ -81,6 +82,7 @@ function WorkspaceColumn({
   onBusyChange,
   onLocateCurrent,
   visible,
+  reveal,
 }: {
   props: PluginAgentPanelProps;
   id: string;
@@ -93,6 +95,7 @@ function WorkspaceColumn({
   onBusyChange: (id: string, busy: boolean) => void;
   onLocateCurrent: () => void;
   visible: boolean;
+  reveal?: RevealNodeRequest;
 }) {
   const c = props.theme.colors,
     w = useWorkspace(id),
@@ -106,6 +109,7 @@ function WorkspaceColumn({
       style={{
         display: visible ? "flex" : "none",
         width,
+        minHeight: 0,
         flexShrink: 0,
         borderWidth: columns ? 1 : 0,
         borderColor: id === currentId ? c.accent : c.border,
@@ -170,6 +174,8 @@ function WorkspaceColumn({
             currentWorkspaceId={currentId}
             onLocateCurrent={onLocateCurrent}
             onBusyChange={onBusyChange}
+            reveal={reveal}
+            treeVisible={visible && (!columns || !collapsed)}
           />
         ) : null}
       </View>
@@ -185,6 +191,8 @@ export function Panel(props: PluginAgentPanelProps) {
     [busy, setBusy] = useState<Record<string, boolean>>({});
   const scroll = useRef<NativeScrollView>(null),
     focus = useRef<string | null>(null);
+  const [reveal, setReveal] = useState<RevealNodeRequest | null>(null);
+  const revealSequence = useRef(0);
   const list = useRpc(listWorkspaceFavorites);
   const favorites =
     useQuery({
@@ -216,6 +224,7 @@ export function Panel(props: PluginAgentPanelProps) {
   useEffect(() => {
     setWorkspace(props.workspaceId);
     setBusy({});
+    setReveal(null);
     focus.current = props.workspaceId;
   }, [props.workspaceId, props.host.id]);
   useEffect(() => {
@@ -250,7 +259,9 @@ export function Panel(props: PluginAgentPanelProps) {
       onLayout={(e) => setWidth(Math.max(1, e.nativeEvent.layout.width - 24))}
       style={{
         flex: 1,
+        height: "100%",
         minHeight: 0,
+        overflow: "hidden",
         backgroundColor: c.surface0,
         padding: 12,
         gap: 8,
@@ -289,6 +300,7 @@ export function Panel(props: PluginAgentPanelProps) {
       <ScrollView
         ref={scroll}
         horizontal
+        fillHeight
         scrollEnabled={columns}
         style={{ flex: 1, minHeight: 0 }}
         contentContainerStyle={{
@@ -310,7 +322,16 @@ export function Panel(props: PluginAgentPanelProps) {
             width={columns && collapsed[id] ? 56 : expandedWidth}
             columns={columns}
             onBusyChange={reportBusy}
-            onLocateCurrent={() => choose(props.workspaceId)}
+            onLocateCurrent={() => {
+              choose(props.workspaceId);
+              setReveal({
+                agentId: props.params.agentId,
+                sequence: ++revealSequence.current,
+              });
+            }}
+            reveal={
+              id === props.workspaceId ? (reveal ?? undefined) : undefined
+            }
             visible={ids.includes(id)}
           />
         ))}
@@ -327,10 +348,14 @@ function WorkspacePanel({
   currentWorkspaceId,
   onLocateCurrent,
   onBusyChange,
+  reveal,
+  treeVisible,
 }: PluginAgentPanelProps & {
   currentWorkspaceId: string;
   onLocateCurrent: () => void;
   onBusyChange: (id: string, busy: boolean) => void;
+  reveal?: RevealNodeRequest;
+  treeVisible: boolean;
 }) {
   const c = theme.colors,
     sendToSession = useRpc(sendMessage);
@@ -432,11 +457,13 @@ function WorkspacePanel({
     onBusyChange(workspaceId, busy || moving);
     return () => onBusyChange(workspaceId, false);
   }, [busy, moving, workspaceId, onBusyChange]);
-  const locate = () => {
-    onLocateCurrent();
+  useEffect(() => {
+    if (!reveal) return;
     setQuery("");
-    if (workspaceId === currentWorkspaceId) setSelected(params.agentId);
-  };
+    setSelected(reveal.agentId);
+    setNotice("");
+  }, [reveal?.sequence, reveal?.agentId]);
+  const locate = onLocateCurrent;
   const draft = drafts[selected] || "";
   const button = (label: string, action: () => void, disabled = false) => (
     <Pressable
@@ -554,6 +581,7 @@ function WorkspacePanel({
         }}
       />
       <SessionTree
+        reveal={treeVisible ? reveal : undefined}
         onOpen={
           navigation
             ? (id) => navigation.openAgent({ agentId: id, serverId: host.id })
@@ -602,6 +630,7 @@ function WorkspacePanel({
             borderColor: c.border,
             paddingTop: 8,
             flexShrink: 1,
+            minHeight: 0,
             maxHeight: "50%",
           }}
         >

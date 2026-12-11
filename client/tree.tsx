@@ -1,4 +1,8 @@
 import type { PluginAgentPanelProps } from "./host";
+import {
+  nodeScrollOffset,
+  type RevealNodeRequest,
+} from "../shared/reveal-node";
 import { useAgent, useAgents } from "./host";
 import { ScrollView } from "./ui";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -91,6 +95,7 @@ export function SessionTree({
   hostId,
   workspaceId,
   onOpen,
+  reveal,
 }: {
   refs: readonly AgentRef[];
   edges: Edge[];
@@ -105,6 +110,7 @@ export function SessionTree({
   hostId: string;
   workspaceId: string;
   onOpen?: (id: string) => void;
+  reveal?: RevealNodeRequest;
 }) {
   const [nodes, setNodes] = useState<Record<string, Node>>({});
   const report = useCallback(
@@ -137,6 +143,67 @@ export function SessionTree({
       >(),
     );
   const root = useRef<View>(null);
+  const viewport = useRef<ScrollView>(null);
+  const handledReveal = useRef(0);
+  useEffect(() => {
+    if (!reveal || handledReveal.current === reveal.sequence) return;
+    const ancestors = new Set<string>();
+    let id = reveal.agentId;
+    while (true) {
+      const parent = edges.find((edge) => edge.child === id)?.parent;
+      if (!parent || ancestors.has(parent)) break;
+      ancestors.add(parent);
+      id = parent;
+    }
+    setCollapsed((old) => {
+      if (![...ancestors].some((id) => old[id])) return old;
+      return Object.fromEntries(
+        Object.entries(old).map(([id, value]) => [
+          id,
+          ancestors.has(id) ? false : value,
+        ]),
+      );
+    });
+  }, [reveal?.sequence, reveal?.agentId, edges]);
+  useEffect(() => {
+    if (!reveal || query || handledReveal.current === reveal.sequence) return;
+    let frame = 0,
+      attempts = 0,
+      previous = "";
+    function locate() {
+      const list = viewport.current,
+        node = views.current.get(reveal!.agentId);
+      if (list && node && list.clientHeight > 0) {
+        const area = list.getBoundingClientRect(),
+          box = node.getBoundingClientRect();
+        const y = box.top - area.top + list.scrollTop;
+        const target = nodeScrollOffset(
+          { y, height: box.height },
+          list.clientHeight,
+          list.scrollHeight,
+        );
+        const signature = `${y}:${box.height}:${list.clientHeight}:${list.scrollHeight}`;
+        if (target !== null && signature === previous) {
+          list.scrollTo({
+            y: target,
+            animated: !window.matchMedia("(prefers-reduced-motion: reduce)")
+              .matches,
+          });
+          handledReveal.current = reveal!.sequence;
+          return;
+        }
+        previous = signature;
+      }
+      if (++attempts < 180) frame = requestAnimationFrame(locate);
+    }
+    frame = requestAnimationFrame(locate);
+    return () => cancelAnimationFrame(frame);
+  }, [
+    reveal?.sequence,
+    reveal?.agentId,
+    query,
+    visibleRows.map((row) => row.node.id).join("|"),
+  ]);
   const [drag, setDrag] = useState<string | null>(null),
     [drop, setDrop] = useState<Drop | null>(null);
   const active = useRef<string | null>(null),
@@ -168,13 +235,13 @@ export function SessionTree({
       active.current = id;
       setDrag(id);
       bounds.current.clear();
+      root.current?.measureInWindow((x, y, width, height) =>
+        bounds.current.set("__root__", { x, y, width, height }),
+      );
       for (const [key, view] of views.current)
         view.measureInWindow((x, y, width, height) =>
           bounds.current.set(key, { x, y, width, height }),
         );
-      root.current?.measureInWindow((x, y, width, height) =>
-        bounds.current.set("__root__", { x, y, width, height }),
-      );
     }, 350);
   }
   function move(x: number, y: number) {
@@ -184,7 +251,14 @@ export function SessionTree({
       return;
     }
     let target: Drop | null = null;
+    const clip = viewport.current?.getBoundingClientRect();
     for (const [id, b] of bounds.current) {
+      if (
+        id !== "__root__" &&
+        clip &&
+        (x < clip.left || x > clip.right || y < clip.top || y > clip.bottom)
+      )
+        continue;
       if (x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height) {
         target =
           id === "__root__"
@@ -228,7 +302,7 @@ export function SessionTree({
     void onMove({ child, parent, before, siblings });
   }
   return (
-    <View style={{ flex: 1, gap: 5 }}>
+    <View style={{ flex: 1, minHeight: 0, gap: 5 }}>
       {refs.map((r) => (
         <Observe key={r.key} agentRef={r} report={report} />
       ))}
@@ -258,7 +332,9 @@ export function SessionTree({
         </Text>
       </View>
       <ScrollView
-        style={{ flex: 1, minHeight: 0 }}
+        ref={viewport}
+        testID="navigator-session-list"
+        style={{ flex: 1, minHeight: 0, overscrollBehaviorY: "contain" }}
         scrollEnabled={!drag}
         keyboardShouldPersistTaps="handled"
       >

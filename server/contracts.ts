@@ -17,6 +17,12 @@ export interface SessionHost {
   persistedIds(): Promise<Set<string>>;
   fork(input: Scope & { text: string; requestKey: string }): Promise<string>;
   summarize(scope: Scope, prompt: string, signal: AbortSignal): Promise<string>;
+  proposeTitle(
+    scope: Scope,
+    prompt: string,
+    signal: AbortSignal,
+  ): Promise<string>;
+  rename(scope: Scope, title: string): Promise<void>;
 }
 export interface HandlerContext {
   host: SessionHost;
