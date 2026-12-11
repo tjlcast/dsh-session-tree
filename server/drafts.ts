@@ -1,5 +1,5 @@
 import type { Server, HandlerContext, SessionHost } from "./contracts";
-import { readFile, writeFile, rename } from "node:fs/promises";
+import { createDraftStorage } from "./draft-storage";
 import { startDeletedDraftCleanup } from "./deleted-drafts";
 import { randomUUID } from "node:crypto";
 import {
@@ -32,7 +32,7 @@ export function checkRevision(drafts: Draft[], id: string, revision: number) {
   return draft;
 }
 export function registerDrafts(server: Server, host: SessionHost) {
-  const path = server.dataPath("drafts.json");
+  const storage = createDraftStorage(server.dataPath("drafts.json"));
   const localAgentIds = () => host.persistedIds();
   let serial = Promise.resolve();
   const inFlight = new Set<string>();
@@ -44,7 +44,7 @@ export function registerDrafts(server: Server, host: SessionHost) {
   });
   async function load(): Promise<Record<string, Bucket>> {
     try {
-      const data = JSON.parse(await readFile(path, "utf8"));
+      const data = JSON.parse(await storage.read());
       for (const key of Object.keys(data)) {
         if (Array.isArray(data[key])) {
           const drafts = data[key] as Draft[];
@@ -89,8 +89,7 @@ export function registerDrafts(server: Server, host: SessionHost) {
         }
       }
       if (changed) {
-        await writeFile(path + ".tmp", JSON.stringify(data), { mode: 0o600 });
-        await rename(path + ".tmp", path);
+        await storage.write(JSON.stringify(data));
       }
     });
     serial = task.catch(() => {});
@@ -115,8 +114,7 @@ export function registerDrafts(server: Server, host: SessionHost) {
         bucket = data[key] || empty();
       result = change(bucket.drafts, bucket.settings);
       data[key] = bucket;
-      await writeFile(path + ".tmp", JSON.stringify(data), { mode: 0o600 });
-      await rename(path + ".tmp", path);
+      await storage.write(JSON.stringify(data));
     });
     serial = task.catch(() => {});
     return task.then(() => result!);

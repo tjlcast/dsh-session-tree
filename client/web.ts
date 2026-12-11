@@ -105,6 +105,7 @@ export function attachDesktopDrag(
 export function attachOutsidePress(
   target: unknown,
   onOutside: () => void,
+  alsoInsideTestId?: string,
 ): () => void {
   if (Platform.OS !== "web") return () => {};
   const element = target as { contains?(node: unknown): boolean };
@@ -122,7 +123,16 @@ export function attachOutsidePress(
     ): void;
   };
   const listener = (event: { target: unknown }) => {
-    if (!element.contains!(event.target)) onOutside();
+    // A data attribute works across DSH's retained panels without duplicate DOM ids.
+    const title = (event.target as Element | null)?.closest?.("[data-testid]");
+    if (
+      !element.contains!(event.target) &&
+      !(
+        alsoInsideTestId &&
+        title?.getAttribute("data-testid") === alsoInsideTestId
+      )
+    )
+      onOutside();
   };
   // Capture also observes clicks handled/stopped by the tree or the host app.
   events.addEventListener("pointerdown", listener, true);

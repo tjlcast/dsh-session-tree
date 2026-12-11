@@ -118,3 +118,26 @@ test("outside press ignores group content and removes listener on cleanup", () =
   window.fire("pointerdown", { target: {} });
   assert.equal(collapsed, 1);
 });
+
+test("selected title text bypasses outside collapse while another title still collapses details", () => {
+  const { outside, window } = setup();
+  let collapsed = 0;
+  const text = (id) => ({
+    closest: (selector) =>
+      selector === "[data-testid]" ? { getAttribute: () => id } : null,
+  });
+  const detach = outside(
+    { contains: () => false },
+    () => collapsed++,
+    "selected-title",
+  );
+  window.fire("pointerdown", { target: text("selected-title") });
+  assert.equal(collapsed, 0);
+  window.fire("pointerdown", { target: text("other-title") });
+  assert.equal(collapsed, 1);
+  window.fire("pointerdown", { target: null });
+  assert.equal(collapsed, 2);
+  detach();
+  window.fire("pointerdown", { target: text("other-title") });
+  assert.equal(collapsed, 2);
+});

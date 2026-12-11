@@ -79,6 +79,7 @@ export function ReplyPreview({
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         {rename.action}
         <Pressable
+          testID={`session-node-title-${id}`}
           accessibilityRole="button"
           onPress={() => {
             onSelect();

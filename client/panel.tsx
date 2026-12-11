@@ -418,8 +418,10 @@ function WorkspacePanel({
     selectedSnapshot?.workspaceId === workspaceId ? selectedSnapshot : null;
   useEffect(() => {
     if (!detailsExpanded) return;
-    return attachOutsidePress(detailsRef.current, () =>
-      setDetailsExpanded(false),
+    return attachOutsidePress(
+      detailsRef.current,
+      () => setDetailsExpanded(false),
+      `session-node-title-${selected}`,
     );
   }, [detailsExpanded, selectedAgent?.id]);
   const forkEdge = edges.find((e) => e.child === selected);
@@ -600,7 +602,9 @@ function WorkspacePanel({
         onSelect={(id) => {
           setSelected(id);
           setNotice("");
-          setDetailsExpanded(true);
+          setDetailsExpanded((expanded) =>
+            id === selected ? !expanded : true,
+          );
         }}
         disabled={moving || links.isLoading || !!query}
         onMove={async (input) => {

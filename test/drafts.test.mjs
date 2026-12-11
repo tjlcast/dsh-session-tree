@@ -9,18 +9,6 @@ function setup({ status = "idle", send = async () => {}, initialData } = {}) {
   const exports = {},
     files = new Map(),
     handlers = new Map();
-  const fs = {
-    readFile: async (p) => {
-      if (!files.has(p))
-        throw Object.assign(Error("missing"), { code: "ENOENT" });
-      return files.get(p);
-    },
-    writeFile: async (p, s) => files.set(p, s),
-    rename: async (a, b) => {
-      files.set(b, files.get(a));
-      files.delete(a);
-    },
-  };
   const source = ts.transpileModule(
     readFileSync(new URL("../server/drafts.ts", import.meta.url), "utf8"),
     {
@@ -33,8 +21,15 @@ function setup({ status = "idle", send = async () => {}, initialData } = {}) {
   vm.runInNewContext(source, {
     exports,
     require: (name) =>
-      name === "node:fs/promises"
-        ? fs
+      name === "./draft-storage"
+        ? {
+            createDraftStorage: (path) => ({
+              read: async () => files.get(path) ?? "{}",
+              write: async (data) => {
+                files.set(path, data);
+              },
+            }),
+          }
         : name === "node:crypto"
           ? require(name)
           : name === "./deleted-drafts"

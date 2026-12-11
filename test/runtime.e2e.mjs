@@ -360,6 +360,43 @@ try {
   ).toBeVisible();
   await selectSource.click();
   await expect(page.getByRole("textbox", { name: "消息内容" })).toBeVisible();
+  const detailInput = page.getByRole("textbox", { name: "消息内容" });
+  await detailInput.fill("Temporary detail draft");
+  await selectSource.click();
+  await expect(detailInput).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: "展开会话详情与消息" }),
+  ).toBeVisible();
+  await selectSource.click();
+  await expect(detailInput).toHaveValue("Temporary detail draft");
+  const selectSibling = page.getByRole("button", {
+    name: "Fixture Sibling",
+    exact: true,
+  });
+  await selectSibling.click();
+  await expect(detailInput).toBeVisible();
+  await expect(detailInput).toHaveAttribute(
+    "placeholder",
+    "发送至：Fixture Sibling",
+  );
+  await expect(detailInput).toHaveValue("");
+  await selectSibling.click();
+  await expect(detailInput).toBeHidden();
+  await selectSource.click();
+  await expect(detailInput).toHaveValue("Temporary detail draft");
+  await detailInput.fill("");
+  await selectSource.press("Enter");
+  await expect(detailInput).toBeHidden();
+  await selectSource.press("Enter");
+  await expect(detailInput).toBeVisible();
+  await page.getByRole("textbox", { name: "搜索会话", exact: true }).click();
+  await expect(detailInput).toBeHidden();
+  await selectSource.click();
+  await expect(detailInput).toBeVisible();
+  await page.screenshot({ path: join(artifacts, "details-toggle.png") });
+  console.log(
+    "Repeated title clicks and keyboard activation toggle details; switching nodes and outside clicks retain correct state and local text",
+  );
   await eventually(
     () => plugin("replies.latest", scope),
     (result) => !result.unread,
